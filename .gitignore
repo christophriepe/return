@@ -1,0 +1,30 @@
+# Data
+*.csv
+
+# Quarto
+/*.html
+/*_files/
+.quarto/
+*.quarto_ipynb
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+
+# Secrets
+.env
+
+# macOS
+.DS_Store
+._*
+
+# Windows
+Thumbs.db
+
+# Editors
+.vscode/
+.idea/
+*.swp
