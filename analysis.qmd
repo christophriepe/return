@@ -11,8 +11,98 @@ jupyter: python3
 
 ## Introduction
 
-Hello World
+...
+
+## Import
+
+This project depends on multiple modules and also utilizes its own helper functions. For a full list of the former, see `/requirements.txt`.
 
 ```{python}
-1 + 1
+#| code-summary: "Import required modules and own helper functions."
+
+import pandas as pd
+import preprocessing
 ```
+
+## Load
+
+This project used the Diabetes 130-US Hospitals for Years 1999-2008 dataset to predict 30-day-readmission. The following loads the data.
+
+```{python}
+#| code-summary: "First, ensure that the correct dataset file is being used by computing its hash."
+
+DATA_PATH = "data/diabetic_data.csv"
+DATA_SHA256 = "0689e7ec031237dc63031b938805c48377748761a3b26acab621567afa24df97"
+
+preprocessing.verify_file(DATA_PATH, DATA_SHA256)
+```
+
+```{python}
+#| code-summary: "Load the dataset and ensure again, that all required data is present and in the right format."
+
+# Load the data.
+raw = pd.read_csv(
+  DATA_PATH,
+  na_values="?",
+  keep_default_na=False,
+  low_memory=False
+)
+
+# Ensure that the loaded data is valid.
+required_columns = [
+  "encounter_id",
+  "patient_nbr",
+  "discharge_disposition_id",
+  "readmitted"
+]
+for required_column in required_columns:
+    assert raw[required_column].notna().all()
+
+assert raw["encounter_id"].is_unique
+assert set(raw["readmitted"]) == {"<30", ">30", "NO"}
+
+raw_shape = raw.shape
+```
+
+The dataset comprises `{python} f"{raw_shape[0]:,}"` stays across `{python} f"{raw["patient_nbr"].nunique():,}"` patients, consisting of `{python} f"{raw_shape[1]:,}"` variables each.
+
+## Cohort
+
+**Unit of analysis:** the hospital stay. Patients can contribute multiple stays, because the risk of readmission is assessed at every discharge. To account for repeated stays, data is split by patient during training / test allocation.
+
+**Inclusion (given by the dataset):** inpatient stays with a diabetes diagnosis, length of stay 1–14 days, laboratory tests and medications administered.
+
+**Exclusion:**
+
+1. Death during the stay (codes 11, 19, 20, 21): not at risk of readmission.
+2. Discharge to hospice (codes 13, 14): palliative treatment goal.
+3. Not discharged (codes 9, 12): still a patient or admitted to the same hospital, so there is no discharge from which to count 30 days.
+4. Age under 20 years: diabetes is predominantly type 1 in this age group, and there are too few stays for reliable model evaluation. Age is only available in 10-year bands, so a cut-off at 18 is not possible.
+
+Codes refer to `discharge_disposition_id`.
+
+**Outcome:** readmission within 30 days of discharge (`readmitted == "<30"`).
+
+```{python}
+#| code-summary: "Apply the exclusion criteria and convert the readmission target (`readmitted`) into a binary 30-day-readmission target (`readmit_30d`)."
+
+cohort, flow = preprocessing.build_cohort(raw)
+flow
+```
+
+```{python}
+#| code-summary: "Count stays and patients with a 30-day readmission"
+
+# Per stay
+n_cohort_stays = len(cohort)
+n_stays_readmitted = cohort["readmit_30d"].sum()
+stay_rate = cohort["readmit_30d"].mean()
+
+# Per patient
+patient_outcome = cohort.groupby("patient_nbr")["readmit_30d"].max()
+n_cohort_patients = len(patient_outcome)
+n_patients_readmitted = patient_outcome.sum()
+patient_rate = patient_outcome.mean()
+```
+
+After applying the exclusion criteria, `{python} f"{n_stays_readmitted:,}"` of `{python} f"{n_cohort_stays:,}"` stays (`{python} f"{stay_rate:.1%}"`) were followed by a readmission within 30 days. This affected `{python} f"{n_patients_readmitted:,}"` of `{python} f"{n_cohort_patients:,}"` patients (`{python} f"{patient_rate:.1%}"`).
