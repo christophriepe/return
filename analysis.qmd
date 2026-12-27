@@ -1,5 +1,6 @@
 ---
-title: "RETURN: Readmission Estimation within Thirty days Using Routine Nationwide data"
+title: "RETURN (Readmission Estimation within Thirty days Using Routine Nationwide data) Study"
+subtitle: "Development and internal validation of a prediction model for hospitalized patients with diabetes"
 author: "Christoph Riepe"
 format:
   html:
@@ -11,11 +12,13 @@ jupyter: python3
 
 ## Introduction
 
-...
+### Data
+
+This project uses the [Diabetes 130-US Hospitals for Years 1999–2008](https://archive.ics.uci.edu/dataset/296/diabetes+130-us+hospitals+for+years+1999-2008) dataset, first described by [Strack et al. (2014)](https://doi.org/10.1155/2014/781670) and licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 ## Import
 
-This project depends on multiple modules and also utilizes its own helper functions. For a full list of the former, see `/requirements.txt`.
+This project depends on multiple modules and additionally utilizes its own helper functions. For a full list of the former, see `/requirements.txt`.
 
 ```{python}
 #| code-summary: "Import required modules and own helper functions."
@@ -70,7 +73,7 @@ The dataset comprises `{python} f"{raw_shape[0]:,}"` stays across `{python} f"{r
 
 **Unit of analysis:** the hospital stay. Patients can contribute multiple stays, because the risk of readmission is assessed at every discharge. To account for repeated stays, data is split by patient during training / test allocation.
 
-**Inclusion (given by the dataset):** inpatient stays with a diabetes diagnosis, length of stay 1–14 days, laboratory tests and medications administered.
+**Inclusion (predefined by the dataset):** inpatient stays with a diabetes diagnosis, length of stay 1–14 days, laboratory tests and medications administered.
 
 **Exclusion:**
 
@@ -106,3 +109,89 @@ patient_rate = patient_outcome.mean()
 ```
 
 After applying the exclusion criteria, `{python} f"{n_stays_readmitted:,}"` of `{python} f"{n_cohort_stays:,}"` stays (`{python} f"{stay_rate:.1%}"`) were followed by a readmission within 30 days. This affected `{python} f"{n_patients_readmitted:,}"` of `{python} f"{n_cohort_patients:,}"` patients (`{python} f"{patient_rate:.1%}"`).
+
+## Variables
+
+```{python}
+#| code-summary: "Summarize all variables of the cohort"
+
+overview = preprocessing.summarize_variables(
+    cohort.drop(columns=["encounter_id", "patient_nbr"])
+)
+overview.sort_values("missing_pct", ascending=False)
+```
+
+```{python}
+#| code-summary: "Summarize numeric variables"
+
+cohort[preprocessing.NUMERIC].describe().T[["min", "25%", "50%", "75%", "max"]]
+```
+
+```{python}
+#| code-summary: "Group administrative codes and specialties, encode age and manage missing values"
+
+prepared = preprocessing.clean_variables(cohort)
+prepared["discharge_disposition"].value_counts()
+```
+
+Admission type, admission source and discharge disposition were grouped into
+broader categories, because many codes are rare and several represent unknown values.
+
+The specialty of the admitting physician (`medical_specialty`) was grouped into 11 clinical categories. Missing values were kept as a separate category (`Unknown`), because the specialty is missing in about half of all stays.
+
+Age is only available in 10-year bands and was encoded as an ordinal variable, from 0 (20–29 years) to 7 (90–99 years). For `A1Cresult` and `max_glu_serum`, the value `None` means that the test was not performed. It was therefore kept as a separate category (`Not measured`) instead of being imputed.
+
+### Diagnoses
+
+```{python}
+#| code-summary: "Group the primary diagnosis and merge the secondary diagnoses"
+
+prepared = preprocessing.merge_diagnoses(prepared)
+prepared["diag_1"].value_counts()
+```
+
+ICD-9 codes were grouped according to [Strack et al. (2014)](https://doi.org/10.1155/2014/781670). The primary diagnosis (`diag_1`) was kept as a separate variable. Both secondary diagnoses (`diag_2`, `diag_3`) were merged into indicators (`secondary_*`), which are 1 if at least one of them belongs to the respective group. Because all patients have diabetes, `secondary_diabetes = 0` only means that diabetes is not among the recorded secondary diagnoses.
+
+### Medications
+
+```{python}
+#| code-summary: "Assign combination drugs to their components"
+
+prepared = preprocessing.assign_combined_medications(prepared)
+```
+
+```{python}
+#| code-summary: "Count how often each medication was used"
+
+medications = prepared.loc[:, "metformin":"insulin"]
+usage = pd.DataFrame({
+    "n": (medications != "No").sum(),
+    "pct": ((medications != "No").mean() * 100).round(2),
+}).sort_values("n", ascending=False)
+
+assert set(usage.index[usage["pct"] < 1]) == set(preprocessing.RARE_MEDICATIONS)
+usage
+```
+
+```{python}
+#| code-summary: "Reduce oral medications to used / not used"
+
+prepared = preprocessing.binarize_medications(prepared)
+```
+
+Oral medications were reduced to used / not used, because dose changes were rare (each in less than 2 % of stays). Insulin was kept at four levels, because its dose was changed in 23 % of stays.
+
+### Excluded Variables
+
+- `weight`: missing in almost all stays.
+- `payer_code`: frequently missing and specific to the US insurance system.
+- `diabetesMed`: almost entirely determined by the individual medications.
+- `change`: combines dose changes and combination therapy, and is largely determined by the individual medications.
+- Medications used in less than 1 % of stays: too rare for reliable estimation. Combination drugs were assigned to their individual components beforehand.
+
+```{python}
+#| code-summary: "Remove variables that are not considered as predictors"
+
+prepared = preprocessing.drop_variables(prepared)
+prepared.shape
+```
