@@ -1,5 +1,5 @@
 ---
-title: "RETURN (Readmission Estimation within Thirty days Using Routine Nationwide data) Study"
+title: "RETURN (Readmission Estimation within Thirty days Using Routine Nationwide data)"
 subtitle: "Development and internal validation of a prediction model for hospitalized patients with diabetes"
 author: "Christoph Riepe"
 format:
@@ -12,9 +12,13 @@ jupyter: python3
 
 ## Introduction
 
+...
+
 ### Data
 
 This project uses the [Diabetes 130-US Hospitals for Years 1999–2008](https://archive.ics.uci.edu/dataset/296/diabetes+130-us+hospitals+for+years+1999-2008) dataset, first described by [Strack et al. (2014)](https://doi.org/10.1155/2014/781670) and licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+...
 
 ## Import
 
@@ -23,8 +27,11 @@ This project depends on multiple modules and additionally utilizes its own helpe
 ```{python}
 #| code-summary: "Import required modules and own helper functions."
 
+import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
 import preprocessing
+import seaborn as sns
 ```
 
 ## Load
@@ -195,3 +202,30 @@ Oral medications were reduced to used / not used, because dose changes were rare
 prepared = preprocessing.drop_variables(prepared)
 prepared.shape
 ```
+
+## Correlation
+
+```{python}
+#| code-summary: "Compute and plot the rank correlations between age and the numeric variables"
+#| fig-cap: "Spearman correlation between age and the numeric variables"
+#| fig-alt: "Heatmap of the pairwise Spearman correlations between age and the eight numeric variables"
+
+correlation = prepared[["age", *preprocessing.NUMERIC]].corr(method="spearman")
+
+# Each pair is shown once: drop the diagonal and the upper triangle.
+hidden = np.triu(np.ones(correlation.shape, dtype=bool))
+lower = correlation.mask(hidden).iloc[1:, :-1]
+
+plt.figure(figsize=(8, 6.5), layout="constrained")
+sns.heatmap(
+    lower, cmap="coolwarm", vmin=-1, vmax=1, annot=True, fmt=".2f",
+    linewidths=2, cbar_kws={"label": "Spearman correlation"}
+)
+plt.show()
+```
+
+Spearman's rank correlation was used, because several count variables are highly skewed and age is ordinal. The strongest correlation is `{python} f"{lower.abs().max().max():.2f}"`, between length of stay (`time_in_hospital`) and number of medications (`num_medications`). No pair is correlated strongly enough to require removing a variable.
+
+## Modelling
+
+...
