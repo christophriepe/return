@@ -1,5 +1,5 @@
 ---
-title: "RETURN (Readmission Estimation within Thirty days Using Routine Nationwide data)"
+title: "RETURN: Readmission Estimation within Thirty days Using Routine Nationwide data"
 subtitle: "Development and internal validation of a prediction model for hospitalized patients with diabetes"
 author: "Christoph Riepe"
 format:
@@ -30,8 +30,12 @@ This project depends on multiple modules and additionally utilizes its own helpe
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import preprocessing
 import seaborn as sns
+from sklearn.calibration import CalibrationDisplay
+from sklearn.metrics import PrecisionRecallDisplay, RocCurveDisplay
+
+import preprocessing
+import modeling
 ```
 
 ## Load
@@ -228,4 +232,108 @@ Spearman's rank correlation was used, because several count variables are highly
 
 ## Modelling
 
-...
+### Train / Test Split
+
+```{python}
+#| code-summary: "Split the data by patient into training and test set"
+
+train, test = modeling.split_by_patient(prepared)
+
+# Ensure that no patient is in both sets and no stay is lost.
+assert not test["patient_nbr"].isin(train["patient_nbr"]).any()
+assert len(train) + len(test) == len(prepared)
+```
+
+```{python}
+#| code-summary: "Compare the training and test set"
+
+pd.DataFrame({
+    "stays": [len(train), len(test)],
+    "patients": [train["patient_nbr"].nunique(), test["patient_nbr"].nunique()],
+    "readmitted_pct": [round(data["readmit_30d"].mean() * 100, 1) for data in (train, test)],
+}, index=["train", "test"])
+```
+
+```{python}
+#| code-summary: "Separate the predictors from the outcome"
+
+NON_FEATURES = ["encounter_id", "patient_nbr", "readmit_30d"]
+
+X_train, y_train = train.drop(columns=NON_FEATURES), train["readmit_30d"]
+X_test, y_test = test.drop(columns=NON_FEATURES), test["readmit_30d"]
+```
+
+### Models
+
+```{python}
+#| code-summary: "Define the models"
+
+models = modeling.build_models()
+```
+
+### Cross-Validation
+
+```{python}
+#| code-summary: "Compare the models with 5-fold cross-validation on the training set"
+
+modeling.cross_validate_models(models, X_train, y_train, groups=train["patient_nbr"])
+```
+
+### Final Evaluation
+
+Logistic regression was selected as the final model, because it performed similarly to gradient boosting in cross-validation and is easier to interpret.
+
+```{python}
+#| code-summary: "Train the final model on the full training set and evaluate it on the test set"
+
+final_model = models["Logistic regression"].fit(X_train, y_train)
+modeling.evaluate(final_model, X_test, y_test)
+```
+
+```{python}
+#| code-summary: "Plot the ROC and precision-recall curves"
+#| fig-cap: "ROC and precision-recall curves of the final model on the test set"
+
+fig, (left, right) = plt.subplots(ncols=2, figsize=(11, 5), layout="constrained")
+
+RocCurveDisplay.from_estimator(
+    final_model, X_test, y_test, name="Logistic regression", plot_chance_level=True, ax=left
+)
+PrecisionRecallDisplay.from_estimator(
+    final_model, X_test, y_test, name="Logistic regression", plot_chance_level=True, ax=right
+)
+
+left.set(title="ROC curve", xlabel="False positive rate", ylabel="True positive rate (recall)")
+right.set(title="Precision-recall curve", xlabel="Recall", ylabel="Precision")
+right.legend(loc="upper right")
+plt.show()
+```
+
+```{python}
+#| code-summary: "Compare predicted and observed risks"
+#| fig-cap: "Calibration of the final model on the test set"
+
+fig, ax = plt.subplots(figsize=(6, 5), layout="constrained")
+CalibrationDisplay.from_estimator(
+    final_model, X_test, y_test, n_bins=10, strategy="quantile", name="Logistic regression", ax=ax
+)
+ax.set(xlim=(0, 0.4), ylim=(0, 0.4), xlabel="Predicted risk", ylabel="Observed readmission rate")
+plt.show()
+```
+
+On the test set, the model showed moderate discrimination (AUROC 0.647) and good overall calibration, although the risk was overestimated in the highest risk group. Discrimination was slightly lower than in cross-validation, most notably for AUPRC (0.183 compared to 0.215).
+
+### Explainability
+
+```{python}
+#| code-summary: "Plot the 15 strongest odds ratios of the final model"
+
+ratios = modeling.odds_ratios(final_model, X_train)
+strongest = ratios[np.log(ratios).abs().nlargest(15).index].sort_values()
+
+fig, ax = plt.subplots(figsize=(8, 5.5), layout="constrained")
+ax.plot(strongest, strongest.index, "o")
+ax.axvline(1, color="gray", linestyle="--")
+ax.set_xlabel("Odds ratio")
+plt.show()
+```
